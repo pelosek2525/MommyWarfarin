@@ -342,7 +342,7 @@ Tvoje hlavní zásady:
                     .build()
 
                 try {
-                    httpClient.newCall(request).execute().use { response ->
+                    val outcome: String = httpClient.newCall(request).execute().use { response ->
                         val responseBody = response.body?.string().orEmpty()
                         if (response.isSuccessful) {
                             val text = extractTextFromResponse(responseBody)
@@ -356,39 +356,37 @@ Tvoje hlavní zásady:
                         if (code == 400 && !retriedWithoutThinking && includeThinking &&
                             apiMessage.lowercase().contains("thinking")
                         ) {
-                            includeThinking = false
-                            retriedWithoutThinking = true
-                            continue
-                        }
-
-                        // Auth / invalid key should stop immediately
-                        if (code == 401 || (code == 400 && apiMessage.lowercase().contains("api key"))) {
+                            "RETRY_NO_THINKING"
+                        } else if (code == 401 || (code == 400 && apiMessage.lowercase().contains("api key"))) {
                             return Result.failure(
                                 GeminiException.ApiError(
                                     code,
                                     "Neplatný API klíč Google AI Studio. Zkontrolujte ho prosím v Nastavení."
                                 )
                             )
-                        }
-
-                        if (code == 403) {
+                        } else if (code == 403) {
                             return Result.failure(
                                 GeminiException.ApiError(
                                     code,
                                     "API klíč nemá oprávnění nebo byl zablokován ($apiMessage)."
                                 )
                             )
-                        }
-
-                        // Fallback to next free model on rate limit / temporary overload / unavailable model
-                        if (code == 429 || code == 503 || code == 404 || code == 500) {
+                        } else if (code == 429 || code == 503 || code == 404 || code == 500) {
                             lastError = GeminiException.ApiError(code, friendlyHttpError(code, modelId, apiMessage))
-                            break
+                            "FALLBACK_NEXT_MODEL"
+                        } else {
+                            return Result.failure(
+                                GeminiException.ApiError(code, friendlyHttpError(code, modelId, apiMessage))
+                            )
                         }
+                    }
 
-                        return Result.failure(
-                            GeminiException.ApiError(code, friendlyHttpError(code, modelId, apiMessage))
-                        )
+                    if (outcome == "RETRY_NO_THINKING") {
+                        includeThinking = false
+                        retriedWithoutThinking = true
+                        continue
+                    } else if (outcome == "FALLBACK_NEXT_MODEL") {
+                        break
                     }
                 } catch (e: IOException) {
                     return Result.failure(GeminiException.NetworkError(e.localizedMessage ?: "chyba sítě"))
